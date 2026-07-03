@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数智人 TRTC 播放器</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0a0a0a;
+            color: #e0e0e0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .header {
+            width: 100%;
+            padding: 16px 24px;
+            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            border-bottom: 1px solid #2a2a4a;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .header h1 {
+            font-size: 18px;
+            font-weight: 600;
+            color: #fff;
+        }
+        .header .badge {
+            background: #00c853;
+            color: #000;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .header .badge.disconnected {
+            background: #ff5252;
+            color: #fff;
+        }
+        .header .badge.connecting {
+            background: #ffc107;
+            color: #000;
+        }
+        .main {
+            flex: 1;
+            width: 100%;
+            max-width: 960px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        .video-container {
+            position: relative;
+            width: 100%;
+            min-height: 480px;
+            max-height: 80vh;
+            background: #111;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid #2a2a4a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            /* 为三层变换建立合成层，避免 transform 被 SDK 覆盖时出现伪影 */
+            transform: translateZ(0);
+            isolation: isolate;
+        }
+        .video-container #remote-video {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        /* 让 TRTC SDK 渲染的 video 标签自适应（contain 模式，不裁剪） */
+        .video-container #remote-video video,
+        .video-container #remote-video canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: contain !important;
+            transform-origin: center top;
+            will-change: transform;
+            /* 彻底屏蔽 SDK 自带的鼠标拖动 / 滚轮缩放 / 触摸手势 */
+            pointer-events: none !important;
+            touch-action: none !important;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+            -webkit-user-drag: none !important;
+            -webkit-touch-callout: none !important;
+        }
+        .video-container .overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+            background: rgba(0,0,0,0.7);
+            transition: opacity 0.3s;
+        }
+        .video-container .overlay.hidden { opacity: 0; pointer-events: none; }
+        .spinner {
+            width: 40px; height: 40px;
+            border: 3px solid #333;
+            border-top-color: #00c853;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .overlay-text { font-size: 14px; color: #aaa; }
+        .overlay.no-spin .spinner { display: none; }
+        .info-panel {
+            background: #111;
+            border: 1px solid #2a2a4a;
+            border-radius: 12px;
+            padding: 16px;
+        }
+        .info-panel h3 {
+            font-size: 14px;
+            color: #888;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .info-grid {
+            display: grid;
+            grid-template-columns: 120px 1fr;
+            gap: 8px 16px;
+            font-size: 13px;
+        }
+        .info-grid .label { color: #666; }
+        .info-grid .value {
+            color: #ccc;
+            word-break: break-all;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+        }
+        .log-panel {
+            background: #111;
+            border: 1px solid #2a2a4a;
+            border-radius: 12px;
+            padding: 16px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .log-panel h3 {
+            font-size: 14px;
+            color: #888;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .log-entry {
+            font-size: 12px;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            padding: 3px 0;
+            border-bottom: 1px solid #1a1a1a;
+        }
+        .log-entry .time { color: #555; margin-right: 8px; }
+        .log-entry.info .msg { color: #4fc3f7; }
+        .log-entry.success .msg { color: #00c853; }
+        .log-entry.error .msg { color: #ff5252; }
+        .log-entry.warn .msg { color: #ffc107; }
+        .controls {
+            display: flex;
+            gap: 12px;
+            justify-content: center;
+        }
+        .btn {
+            padding: 10px 24px;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary {
+            background: #00c853;
+            color: #000;
+        }
+        .btn-primary:hover { background: #00e676; }
+        .btn-danger {
+            background: #ff5252;
+            color: #fff;
+        }
+        .btn-danger:hover { background: #ff1744; }
+        .btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        .error-box {
+            background: #2d1515;
+            border: 1px solid #ff5252;
+            border-radius: 12px;
+            padding: 20px;
+            text-align: center;
+        }
+        .error-box h2 { color: #ff5252; margin-bottom: 8px; }
+        .error-box p { color: #ccc; font-size: 14px; }
+        .error-box code {
+            display: block;
+            margin-top: 12px;
+            padding: 12px;
+            background: #1a1a1a;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #ffc107;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🧑‍💻 数智人 TRTC 播放器</h1>
+        <span id="status-badge" class="badge connecting">待连接</span>
+    </div>
+
+    <div class="main">
+        <div id="error-section" style="display:none;">
+            <div class="error-box">
+                <h2>⚠️ 参数错误</h2>
+                <p id="error-msg"></p>
+                <code id="error-usage"></code>
+            </div>
+        </div>
+
+        <div id="player-section">
+            <div class="video-container">
+                <div id="remote-video"></div>
+                <div id="video-overlay" class="overlay">
+                    <div class="spinner"></div>
+                    <span class="overlay-text" id="overlay-text">点击「开始连接」按钮开始播放</span>
+                </div>
+            </div>
+
+            <div class="controls" style="margin-top: 12px;">
+                <button id="btn-connect" class="btn btn-primary" onclick="doConnect()" disabled>开始连接</button>
+                <button id="btn-disconnect" class="btn btn-danger" onclick="doDisconnect()" disabled>断开连接</button>
+            </div>
+
+            <div class="info-panel" style="margin-top: 12px;">
+                <h3>连接信息</h3>
+                <div class="info-grid">
+                    <span class="label">AppId</span>
+                    <span class="value" id="info-appid">-</span>
+                    <span class="label">房间号</span>
+                    <span class="value" id="info-room">-</span>
+                    <span class="label">数智人 UserId</span>
+                    <span class="value" id="info-anchor">-</span>
+                    <span class="label">观众 UserId</span>
+                    <span class="value" id="info-viewer">-</span>
+                    <span class="label">协议</span>
+                    <span class="value">TRTC (WebRTC)</span>
+                </div>
+            </div>
+
+            <div class="log-panel" id="log-panel" style="margin-top: 12px;">
+                <h3>日志</h3>
+                <div id="log-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TRTC Web SDK v5 via unpkg CDN -->
+    <script src="https://unpkg.com/trtc-sdk-v5@5.16.0/trtc.js"></script>
+
+    <!-- 三层视频变换控制面板（右上角浮层） -->
+    <script src="./video-transform-panel.js"></script>
+
+    <script>
+        // ============================================================
+        // 1. 解析 URL 参数（支持两种模式）
+        //    模式A: ?trtcUrl=trtc://roomId?userId=xxx&appId=xxx&userSig=xxx&...
+        //    模式B: ?appId=xxx&roomId=xxx&userId=xxx&userSig=xxx&virtualManUserId=xxx
+        // ============================================================
+        const urlParams = new URLSearchParams(window.location.search);
+
+        let config = {
+            appId: null,
+            roomId: null,
+            userId: null,        // 观众的 userId（我们自己生成）
+            userSig: null,       // 观众的 userSig
+            anchorUserId: null,  // 数智人主播的 userId（virtualManUserId）
+            anchorUserSig: null  // 数智人的 userSig（从 trtc:// 链接解析）
+        };
+
+        function parseTrtcUrl(trtcUrl) {
+            // trtc://402183406?userId=user_xxx&appId=1400695865&userSig=xxx&privateMapKey=xxx&virtualManUserId=xxx
+            try {
+                // 去掉 trtc:// 前缀
+                let stripped = trtcUrl.replace(/^trtc:\/\//, '');
+                // roomId 在路径部分
+                let qIdx = stripped.indexOf('?');
+                let roomId = stripped.substring(0, qIdx);
+                let params = new URLSearchParams(stripped.substring(qIdx + 1));
+
+                return {
+                    roomId: parseInt(roomId),
+                    userId: params.get('userId'),
+                    appId: parseInt(params.get('appId')),
+                    userSig: params.get('userSig'),
+                    privateMapKey: params.get('privateMapKey') || '',
+                    virtualManUserId: params.get('virtualManUserId') || ''
+                };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // 检查是否有 trtcUrl 参数
+        let trtcUrl = urlParams.get('trtcUrl');
+        if (trtcUrl) {
+            let parsed = parseTrtcUrl(trtcUrl);
+            if (parsed) {
+                config.appId = parsed.appId;
+                config.roomId = parsed.roomId;
+                // 数智人的 userId 和 userSig
+                config.anchorUserId = parsed.virtualManUserId || parsed.userId;
+                config.anchorUserSig = parsed.userSig;
+                // 观众身份：生成一个观众 userId，用数智人的 userSig 进房（仅拉流）
+                // 注意：实际生产中，观众应该使用自己的 userSig
+                // 这里为了 demo 简化，直接用数智人返回的凭据
+                config.userId = parsed.userId;
+                config.userSig = parsed.userSig;
+            }
+        } else {
+            // 模式B：直接从 URL 参数读取
+            config.appId = parseInt(urlParams.get('appId')) || null;
+            config.roomId = parseInt(urlParams.get('roomId')) || null;
+            config.userId = urlParams.get('userId') || null;
+            config.userSig = urlParams.get('userSig') || null;
+            config.anchorUserId = urlParams.get('virtualManUserId') || urlParams.get('anchorUserId') || null;
+        }
+
+        // ============================================================
+        // 2. 参数校验
+        // ============================================================
+        function validateConfig() {
+            if (!config.appId || !config.roomId || !config.userId || !config.userSig) {
+                return '缺少必要参数: appId, roomId, userId, userSig';
+            }
+            return null;
+        }
+
+        let validationError = validateConfig();
+        if (validationError) {
+            document.getElementById('error-section').style.display = 'block';
+            document.getElementById('player-section').style.display = 'none';
+            document.getElementById('error-msg').textContent = validationError;
+            document.getElementById('error-usage').textContent =
+                '用法: trtc_player.html?trtcUrl=trtc://roomId?userId=xxx&appId=xxx&userSig=xxx\n' +
+                '或: trtc_player.html?appId=xxx&roomId=xxx&userId=xxx&userSig=xxx';
+            document.getElementById('status-badge').textContent = '参数错误';
+            document.getElementById('status-badge').className = 'badge disconnected';
+        }
+
+        // 显示连接信息
+        document.getElementById('info-appid').textContent = config.appId || '-';
+        document.getElementById('info-room').textContent = config.roomId || '-';
+        document.getElementById('info-anchor').textContent = config.anchorUserId || '-';
+        document.getElementById('info-viewer').textContent = config.userId || '-';
+
+        // ============================================================
+        // 3. 日志
+        // ============================================================
+        function addLog(msg, level = 'info') {
+            const logList = document.getElementById('log-list');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${level}`;
+            const now = new Date();
+            const timeStr = now.toTimeString().substring(0, 8);
+            entry.innerHTML = `<span class="time">[${timeStr}]</span><span class="msg">${msg}</span>`;
+            logList.appendChild(entry);
+            document.getElementById('log-panel').scrollTop = 99999;
+            console.log(`[${level}] ${msg}`);
+        }
+
+        // ============================================================
+        // 4. TRTC 连接逻辑
+        // ============================================================
+        let trtc = null;
+        let isConnected = false;
+
+        function setStatus(text, state) {
+            const badge = document.getElementById('status-badge');
+            badge.textContent = text;
+            badge.className = `badge ${state}`;
+        }
+
+        function showOverlay(text, noSpin = false) {
+            const overlay = document.getElementById('video-overlay');
+            overlay.classList.remove('hidden');
+            overlay.classList.toggle('no-spin', noSpin);
+            document.getElementById('overlay-text').textContent = text;
+        }
+
+        function hideOverlay() {
+            document.getElementById('video-overlay').classList.add('hidden');
+        }
+
+        async function doConnect() {
+            if (validationError) return;
+            if (isConnected) {
+                addLog('已处于连接状态，请先断开', 'warn');
+                return;
+            }
+
+            document.getElementById('btn-connect').disabled = true;
+            document.getElementById('btn-disconnect').disabled = true;
+            setStatus('连接中', 'connecting');
+            showOverlay('正在连接 TRTC 房间...');
+            addLog(`正在进入房间 ${config.roomId}，AppId: ${config.appId}`);
+
+            try {
+                // 创建 TRTC 实例
+                trtc = TRTC.create({ enableSEI: true });
+
+                // 监听远端视频流可用
+                trtc.on(TRTC.EVENT.REMOTE_VIDEO_AVAILABLE, async (event) => {
+                    const { userId, streamType } = event;
+                    addLog(`远端用户 ${userId} 发布了视频流 (type: ${streamType})`, 'success');
+
+                    // 播放远端视频
+                    try {
+                        await trtc.startRemoteVideo({
+                            userId: userId,
+                            streamType: streamType,
+                            view: 'remote-video',
+                            option: {
+                                objectFit: 'contain'  // 完整显示，不裁剪
+                            }
+                        });
+                        addLog(`开始播放 ${userId} 的视频`, 'success');
+                        hideOverlay();
+
+                        // 强制确保 video 标签使用 contain 模式（兼容 SDK 不同版本）
+                        // 注意：不要覆盖 transform，transform 由 VideoTransformPanel 统一控制
+                        setTimeout(() => {
+                            const videos = document.querySelectorAll('#remote-video video, #remote-video canvas');
+                            videos.forEach(v => {
+                                v.style.setProperty('object-fit', 'contain', 'important');
+                            });
+                            // 立刻重新应用一次变换参数，防止 SDK 初始化时覆盖 transform
+                            if (window.__vtp && typeof window.__vtp.applyAll === 'function') {
+                                window.__vtp.applyAll();
+                            }
+                        }, 500);
+                    } catch (e) {
+                        addLog(`播放远端视频失败: ${e.message}`, 'error');
+                    }
+                });
+
+                // 监听远端音频
+                trtc.on(TRTC.EVENT.REMOTE_AUDIO_AVAILABLE, (event) => {
+                    addLog(`远端用户 ${event.userId} 发布了音频流`, 'info');
+                });
+
+                // 监听远端用户离开
+                trtc.on(TRTC.EVENT.REMOTE_USER_EXIT, (event) => {
+                    addLog(`远端用户 ${event.userId} 离开了房间`, 'warn');
+                    showOverlay('数智人已离开房间', true);
+                });
+
+                // 监听被踢出
+                trtc.on(TRTC.EVENT.KICKED_OUT, (event) => {
+                    addLog(`被踢出房间: ${event.reason}`, 'error');
+                    setStatus('已断开', 'disconnected');
+                    isConnected = false;
+                    showOverlay('已被踢出房间', true);
+                });
+
+                // 进入房间（仅观众拉流，不推流）
+                await trtc.enterRoom({
+                    sdkAppId: config.appId,
+                    userId: config.userId,
+                    userSig: config.userSig,
+                    roomId: config.roomId,
+                    scene: 'live',       // 直播模式
+                    role: 'audience'     // 观众角色，只拉流不推流
+                });
+
+                addLog('进房成功！等待数智人视频流...', 'success');
+                setStatus('已连接', '');
+                isConnected = true;
+                showOverlay('等待数智人视频流...');
+
+                document.getElementById('btn-connect').disabled = true;
+                document.getElementById('btn-disconnect').disabled = false;
+
+            } catch (error) {
+                addLog(`进房失败: ${error.message}`, 'error');
+                setStatus('连接失败', 'disconnected');
+                showOverlay('连接失败，请检查参数');
+                document.getElementById('btn-connect').disabled = false;
+                document.getElementById('btn-disconnect').disabled = true;
+            }
+        }
+
+        async function doDisconnect() {
+            if (!trtc || !isConnected) return;
+
+            try {
+                await trtc.exitRoom();
+                trtc.destroy();
+                trtc = null;
+                isConnected = false;
+
+                addLog('已退出房间', 'warn');
+                setStatus('已断开', 'disconnected');
+                showOverlay('已断开连接', true);
+
+                document.getElementById('btn-connect').disabled = false;
+                document.getElementById('btn-connect').textContent = '重新连接';
+                document.getElementById('btn-disconnect').disabled = true;
+            } catch (e) {
+                addLog(`退房失败: ${e.message}`, 'error');
+            }
+        }
+
+        // ============================================================
+        // 5. 初始化：等待用户主动点击（避免浏览器自动播放拦截）
+        // ============================================================
+        if (!validationError) {
+            // 初始状态：显示提示，不转圈，启用「开始连接」按钮
+            showOverlay('点击「开始连接」按钮开始播放', true);
+            setStatus('待连接', 'connecting');
+            document.getElementById('btn-connect').disabled = false;
+            addLog('参数解析成功，请点击「开始连接」按钮');
+        }
+
+        // ============================================================
+        // 6. 挂载三层视频变换控制面板（右上角浮层）
+        //    ① 视频画面层：#remote-video 内的 <video>/<canvas>
+        //    ② 视频窗口层：.video-container 外框
+        //    ③ 画面/窗口层：#remote-video 播放挂载容器
+        //
+        // 支持的 URL 参数：
+        //   avatarScale, avatarTranslateX, avatarTranslateY,
+        //   boxLeft, boxRight, boxTop, boxBottom, boxScale,
+        //   innerScale, innerX, innerY
+        // ============================================================
+        window.__vtp = VideoTransformPanel.mount({
+            mediaSelector: '#remote-video video, #remote-video canvas', // ① 画面层
+            boxSelector:   '.video-container',                          // ② 窗口层
+            innerSelector: '#remote-video',                             // ③ 画面/窗口层
+            defaults: {
+                avatarScale: 1, avatarTranslateX: 0, avatarTranslateY: 0,
+                boxLeft: 0, boxRight: 0, boxTop: 0, boxBottom: 0, boxScale: 1,
+                innerScale: 1, innerX: 0, innerY: 0
+            },
+            // 把变量挂到 window，便于业务代码读取
+            exposeWindowKeys: {
+                avatarScale:      'AVATAR_LOCK_SCALE',
+                avatarTranslateX: 'AVATAR_LOCK_TRANSLATE_X',
+                avatarTranslateY: 'AVATAR_LOCK_TRANSLATE_Y'
+            },
+            // 抵抗 TRTC SDK 反复覆盖 video 节点的 transform
+            repaintInterval: 200,
+            // 锁死视频区域的鼠标交互，阻断 TRTC SDK 自带的拖动/滚轮缩放
+            lockInteractive: true
+        });
+    </script>
+</body>
+</html>

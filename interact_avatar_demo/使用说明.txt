@@ -1,0 +1,14 @@
+1、修改CONFIG中的appkey、accesstoken、asset_virtualman_key、virtualman_project_id即可。asset_virtualman_key和virtualman_project_id 二选一，填一个即可。都填写的情况下，默认生效asset_virtualman_key。
+
+2、修改CONFIG中protocol协议，选择rtmp时候，会生成流媒体地址（类似rtmp://xxxx），需要借助vlc播放器（需额外自行安装）进行播放；选择trtc或者webrtc时候，会自动生成播放h5页面，直接进行体验。
+
+3、默认ProtocolOption是需要开发者自己购买相关服务后，再完善配置参数的。如果只是测试体验，可以联系商务或产品经理短暂开白，开白后，ProtocolOption参数可以暂不配置，即可生效使用。
+
+4、python用3.11版本
+
+5、trtc模式下，可开启形象透明背景，具体操作为，将AlphaChannelEnable参数设置为True。如下："ExtraInfo": {"AlphaChannelEnable":False}  # 开启Alpha通道（如果需要透明背景）。demo页面提供了提供本地上传背景图的入口，
+开启透明背景后，可以看到相关效果。
+
+6、CONFIG中设置enable_heartbeat为True，可开启心跳保活。默认关闭，服务端10分钟后会自动断流。
+
+7、TLSSigAPIv2.py是用于trtc创建房间时候，生成userid对应的usersig。可选使用。

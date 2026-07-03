@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数智人 WebRTC 播放器</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0a0a0a;
+            color: #e0e0e0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .header {
+            width: 100%;
+            padding: 16px 24px;
+            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            border-bottom: 1px solid #2a2a4a;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .header h1 { font-size: 18px; font-weight: 600; color: #fff; }
+        .header .badge {
+            padding: 2px 8px; border-radius: 10px;
+            font-size: 11px; font-weight: 700;
+        }
+        .badge.connected { background: #00c853; color: #000; }
+        .badge.disconnected { background: #ff5252; color: #fff; }
+        .badge.connecting { background: #ffc107; color: #000; }
+        .main {
+            flex: 1; width: 100%; max-width: 960px;
+            padding: 20px;
+            display: flex; flex-direction: column; gap: 16px;
+        }
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            min-height: 480px;
+            max-height: 80vh;
+            background: #111;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid #2a2a4a;
+        }
+        /* TCPlayerLite 容器 */
+        #player-container {
+            width: 100%;
+            height: 540px;
+        }
+        /* 确保内部 video 标签完整显示 */
+        #player-container video {
+            object-fit: contain !important;
+        }
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            gap: 16px;
+            background: rgba(0,0,0,0.7);
+            z-index: 10;
+            transition: opacity 0.3s;
+        }
+        .overlay.hidden { opacity: 0; pointer-events: none; }
+        .spinner {
+            width: 40px; height: 40px;
+            border: 3px solid #333; border-top-color: #2196f3;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .overlay-text { font-size: 14px; color: #aaa; }
+        .controls {
+            display: flex; gap: 12px; justify-content: center;
+        }
+        .btn {
+            padding: 10px 24px; border: none; border-radius: 8px;
+            font-size: 14px; font-weight: 600; cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary { background: #2196f3; color: #fff; }
+        .btn-primary:hover { background: #1976d2; }
+        .btn-danger { background: #ff5252; color: #fff; }
+        .btn-danger:hover { background: #ff1744; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .info-panel {
+            background: #111; border: 1px solid #2a2a4a;
+            border-radius: 12px; padding: 16px;
+        }
+        .info-panel h3 {
+            font-size: 14px; color: #888; margin-bottom: 12px;
+            text-transform: uppercase; letter-spacing: 1px;
+        }
+        .info-grid {
+            display: grid; grid-template-columns: 140px 1fr;
+            gap: 8px 16px; font-size: 13px;
+        }
+        .info-grid .label { color: #666; }
+        .info-grid .value {
+            color: #ccc; word-break: break-all;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+        }
+        .log-panel {
+            background: #111; border: 1px solid #2a2a4a;
+            border-radius: 12px; padding: 16px;
+            max-height: 200px; overflow-y: auto;
+        }
+        .log-panel h3 {
+            font-size: 14px; color: #888; margin-bottom: 12px;
+            text-transform: uppercase; letter-spacing: 1px;
+        }
+        .log-entry {
+            font-size: 12px;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            padding: 3px 0; border-bottom: 1px solid #1a1a1a;
+        }
+        .log-entry .time { color: #555; margin-right: 8px; }
+        .log-entry.info .msg { color: #4fc3f7; }
+        .log-entry.success .msg { color: #00c853; }
+        .log-entry.error .msg { color: #ff5252; }
+        .log-entry.warn .msg { color: #ffc107; }
+        .error-box {
+            background: #2d1515; border: 1px solid #ff5252;
+            border-radius: 12px; padding: 20px; text-align: center;
+        }
+        .error-box h2 { color: #ff5252; margin-bottom: 8px; }
+        .error-box p { color: #ccc; font-size: 14px; }
+        .error-box code {
+            display: block; margin-top: 12px; padding: 12px;
+            background: #1a1a1a; border-radius: 8px;
+            font-size: 12px; color: #ffc107; word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📺 数智人 WebRTC 播放器</h1>
+        <span id="status-badge" class="badge connecting">加载中</span>
+    </div>
+
+    <div class="main">
+        <div id="error-section" style="display:none;">
+            <div class="error-box">
+                <h2>⚠️ 参数错误</h2>
+                <p id="error-msg"></p>
+                <code id="error-usage"></code>
+            </div>
+        </div>
+
+        <div id="player-section">
+            <div class="video-wrapper">
+                <div id="player-container"></div>
+                <div id="video-overlay" class="overlay">
+                    <div class="spinner"></div>
+                    <span class="overlay-text" id="overlay-text">正在加载播放器...</span>
+                </div>
+            </div>
+
+            <div class="controls" style="margin-top: 12px;">
+                <button id="btn-play" class="btn btn-primary" onclick="doPlay()">播放</button>
+                <button id="btn-stop" class="btn btn-danger" onclick="doStop()">停止</button>
+                <button id="btn-fullscreen" class="btn btn-primary" onclick="doFullscreen()" style="background:#6a1b9a;">全屏</button>
+                <button id="btn-unmute" class="btn btn-primary" onclick="doUnmute()" style="background:#e65100;display:none;">🔊 开启声音</button>
+            </div>
+
+            <div class="info-panel" style="margin-top: 12px;">
+                <h3>连接信息</h3>
+                <div class="info-grid">
+                    <span class="label">播放协议</span>
+                    <span class="value">WebRTC (超低延迟)</span>
+                    <span class="label">播放地址</span>
+                    <span class="value" id="info-url">-</span>
+                </div>
+            </div>
+
+            <div class="log-panel" id="log-panel" style="margin-top: 12px;">
+                <h3>日志</h3>
+                <div id="log-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TCPlayerLite SDK (本地部署) -->
+    <script src="./TcPlayer-2.4.5.js" charset="utf-8"></script>
+
+    <script>
+        // ============================================================
+        // 1. 解析 URL 参数
+        //    ?url=webrtc://liveplay.ivh.qq.com/live/m11533590420520971383?min_delay_ms=100
+        // ============================================================
+        const urlParams = new URLSearchParams(window.location.search);
+        let webrtcUrl = urlParams.get('url') || '';
+
+        // 显示播放地址
+        document.getElementById('info-url').textContent = webrtcUrl || '未提供';
+
+        // ============================================================
+        // 2. 参数校验
+        // ============================================================
+        let validationError = null;
+        if (!webrtcUrl) {
+            validationError = '缺少播放地址参数 url';
+        } else if (!webrtcUrl.startsWith('webrtc://')) {
+            validationError = '播放地址必须以 webrtc:// 开头';
+        }
+
+        if (validationError) {
+            document.getElementById('error-section').style.display = 'block';
+            document.getElementById('player-section').style.display = 'none';
+            document.getElementById('error-msg').textContent = validationError;
+            document.getElementById('error-usage').textContent =
+                '用法: webrtc_player.html?url=webrtc://liveplay.ivh.qq.com/live/xxx';
+            document.getElementById('status-badge').textContent = '参数错误';
+            document.getElementById('status-badge').className = 'badge disconnected';
+        }
+
+        // ============================================================
+        // 3. 日志
+        // ============================================================
+        function addLog(msg, level = 'info') {
+            const logList = document.getElementById('log-list');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${level}`;
+            const now = new Date();
+            const timeStr = now.toTimeString().substring(0, 8);
+            entry.innerHTML = `<span class="time">[${timeStr}]</span><span class="msg">${msg}</span>`;
+            logList.appendChild(entry);
+            document.getElementById('log-panel').scrollTop = 99999;
+            console.log(`[${level}] ${msg}`);
+        }
+
+        // ============================================================
+        // 4. 播放器逻辑
+        // ============================================================
+        let player = null;
+
+        function setStatus(text, state) {
+            const badge = document.getElementById('status-badge');
+            badge.textContent = text;
+            badge.className = `badge ${state}`;
+        }
+
+        function showOverlay(text) {
+            document.getElementById('video-overlay').classList.remove('hidden');
+            document.getElementById('overlay-text').textContent = text;
+        }
+
+        function hideOverlay() {
+            document.getElementById('video-overlay').classList.add('hidden');
+        }
+
+        function initPlayer() {
+            if (validationError) return;
+
+            addLog('正在初始化 TCPlayerLite...');
+            showOverlay('正在连接 WebRTC 流...');
+            setStatus('连接中', 'connecting');
+
+            try {
+                player = new TcPlayer('player-container', {
+                    "webrtc": webrtcUrl,
+                    "width": '100%',
+                    "height": '540',
+                    "autoplay": true,
+                    "live": true,
+                    "controls": "none",
+                    "webrtcConfig": {
+                        "streamType": "auto"   // 音视频都拉
+                    },
+                    "listener": function (msg) {
+                        handlePlayerEvent(msg);
+                    }
+                });
+
+                addLog('TCPlayerLite 实例已创建', 'success');
+
+                // TcPlayer 不支持 muted 初始化参数，需直接操作底层 video 元素静音
+                // 等待 SDK 内部创建好 video 标签后再静音
+                muteVideoElement();
+
+            } catch (e) {
+                addLog(`播放器初始化失败: ${e.message}`, 'error');
+                setStatus('初始化失败', 'disconnected');
+                showOverlay('播放器初始化失败');
+            }
+        }
+
+        function handlePlayerEvent(msg) {
+            switch (msg.type) {
+                case 'play':
+                    addLog('开始播放', 'success');
+                    setStatus('播放中', 'connected');
+                    hideOverlay();
+                    // 静音播放成功后，显示"开启声音"按钮
+                    document.getElementById('btn-unmute').style.display = 'inline-block';
+                    // 确保 video 标签完整显示
+                    setTimeout(() => {
+                        const videos = document.querySelectorAll('#player-container video');
+                        videos.forEach(v => { v.style.objectFit = 'contain'; });
+                    }, 300);
+                    break;
+                case 'pause':
+                    addLog('播放暂停', 'warn');
+                    break;
+                case 'ended':
+                    addLog('播放结束', 'warn');
+                    setStatus('已结束', 'disconnected');
+                    showOverlay('播放已结束');
+                    break;
+                case 'error':
+                    var errCode = msg.detail && msg.detail.code;
+                    addLog(`播放错误: code=${errCode}, message=${msg.detail && msg.detail.message}`, 'error');
+                    // code=2005 是自动播放被拦截，强制静音底层video后重试
+                    if (errCode === 2005) {
+                        addLog('检测到自动播放被拦截，强制静音后重播...', 'warn');
+                        muteVideoElement(function() {
+                            if (player) player.play();
+                        });
+                    } else {
+                        setStatus('播放错误', 'disconnected');
+                        showOverlay('播放出错，请检查地址是否有效');
+                    }
+                    break;
+                case 'timeupdate':
+                    // 高频事件，不记录日志
+                    break;
+                case 'webrtcstatupdate':
+                    // WebRTC 状态更新
+                    if (msg.detail) {
+                        addLog(`WebRTC 状态: ${JSON.stringify(msg.detail).substring(0, 150)}`, 'info');
+                    }
+                    break;
+                default:
+                    addLog(`事件: ${msg.type}`, 'info');
+                    break;
+            }
+        }
+
+        function doPlay() {
+            if (player) {
+                player.play();
+                addLog('手动触发播放');
+            } else {
+                initPlayer();
+            }
+        }
+
+        function doStop() {
+            if (player) {
+                player.destroy();
+                player = null;
+                addLog('播放器已销毁', 'warn');
+                setStatus('已停止', 'disconnected');
+                showOverlay('已停止播放');
+
+                // 重新创建容器（destroy 会清空 DOM）
+                const wrapper = document.querySelector('.video-wrapper');
+                let container = document.getElementById('player-container');
+                if (!container) {
+                    container = document.createElement('div');
+                    container.id = 'player-container';
+                    wrapper.insertBefore(container, wrapper.firstChild);
+                }
+            }
+        }
+
+        function doFullscreen() {
+            if (player) {
+                player.fullscreen(true);
+            }
+        }
+
+        function doUnmute() {
+            if (player) {
+                player.mute(false);
+                player.volume(1);
+                // 同时解除底层 video 静音
+                var videos = document.querySelectorAll('#player-container video');
+                videos.forEach(function(v) { v.muted = false; v.volume = 1; });
+                document.getElementById('btn-unmute').style.display = 'none';
+                addLog('已开启声音', 'success');
+            }
+        }
+
+        // 直接操作底层 video 元素静音，支持回调
+        function muteVideoElement(callback) {
+            var attempt = 0;
+            var maxAttempts = 20; // 最多等待2秒
+            var timer = setInterval(function() {
+                var videos = document.querySelectorAll('#player-container video');
+                if (videos.length > 0) {
+                    videos.forEach(function(v) {
+                        v.muted = true;
+                        v.volume = 0;
+                    });
+                    clearInterval(timer);
+                    addLog('底层video已静音', 'info');
+                    if (callback) setTimeout(callback, 100);
+                } else {
+                    attempt++;
+                    if (attempt >= maxAttempts) {
+                        clearInterval(timer);
+                        addLog('未找到video元素，静音跳过', 'warn');
+                        if (callback) setTimeout(callback, 100);
+                    }
+                }
+            }, 100);
+        }
+
+        // ============================================================
+        // 5. 自动播放
+        // ============================================================
+        if (!validationError) {
+            addLog(`播放地址: ${webrtcUrl}`);
+            // 等 DOM 和 SDK 就绪后初始化
+            if (document.readyState === 'complete') {
+                initPlayer();
+            } else {
+                window.addEventListener('load', initPlayer);
+            }
+        }
+    </script>
+</body>
+</html>

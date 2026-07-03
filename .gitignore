@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.py[cod]
+*.pyo
+
+.DS_Store
+__MACOSX/
+
+.agents/
+.codex/
+.git/
+.git_upload/
+
+*.log
